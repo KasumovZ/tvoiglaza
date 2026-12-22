@@ -271,36 +271,58 @@
     .special-label { display: none; }
     .special .special-label { display: inline-flex; }
     .special .eyebrow { border-style: dashed; }
-    /* Canvas-конфетти: надёжно работает и в мобильных Safari/Chrome. */
-    .confetti-canvas {
+    /* Отдельный слой эффектов поверх открытки. DOM-анимация надёжнее canvas на телефонах. */
+    .fx-layer {
       position: fixed;
       inset: 0;
-      z-index: 9999;
-      display: block;
-      width: 100%;
-      height: 100%;
+      z-index: 10000;
+      overflow: hidden;
       pointer-events: none;
+      contain: strict;
       -webkit-transform: translateZ(0);
       transform: translateZ(0);
     }
-    .floating-heart {
-      position: fixed;
-      z-index: 0;
-      left: var(--left);
-      bottom: -42px;
-      color: var(--heart-color);
-      font-size: var(--heart-size);
-      line-height: 1;
-      pointer-events: none;
+    .falling-confetti {
+      position: absolute;
+      top: -24px;
+      left: var(--x);
+      width: var(--w);
+      height: var(--h);
+      border-radius: 2px;
+      background: var(--color);
       opacity: 0;
-      filter: drop-shadow(0 3px 7px rgba(0,0,0,.06));
-      animation: heart-rise var(--heart-duration) ease-in forwards;
+      box-shadow: 0 1px 3px rgba(70, 40, 55, .12);
+      transform: translate3d(0, -4vh, 0) rotate(0deg);
+      animation: confetti-rain var(--duration) linear var(--delay) forwards;
+      will-change: transform, opacity;
     }
-    @keyframes heart-rise {
-      0% { transform: translate3d(0,0,0) rotate(-12deg) scale(.7); opacity: 0; }
-      14% { opacity: .48; }
-      82% { opacity: .34; }
-      100% { transform: translate3d(var(--drift),-112svh,0) rotate(18deg) scale(1.15); opacity: 0; }
+    .falling-confetti.circle { border-radius: 50%; }
+    .falling-confetti.ribbon { width: calc(var(--w) * .55); border-radius: 999px; }
+    .falling-symbol {
+      position: absolute;
+      top: -35px;
+      left: var(--x);
+      color: var(--color);
+      font-size: var(--size);
+      line-height: 1;
+      opacity: 0;
+      text-shadow: 0 2px 6px rgba(80, 45, 65, .12);
+      transform: translate3d(0, -4vh, 0) rotate(0deg);
+      animation: symbol-rain var(--duration) ease-in var(--delay) forwards;
+      will-change: transform, opacity;
+      white-space: nowrap;
+    }
+    @keyframes confetti-rain {
+      0% { opacity: 0; transform: translate3d(0, -4vh, 0) rotate(0deg); }
+      8% { opacity: .98; }
+      88% { opacity: .9; }
+      100% { opacity: 0; transform: translate3d(var(--drift), 115vh, 0) rotate(var(--spin)); }
+    }
+    @keyframes symbol-rain {
+      0% { opacity: 0; transform: translate3d(0, -4vh, 0) rotate(-16deg) scale(.72); }
+      10% { opacity: .94; }
+      82% { opacity: .82; }
+      100% { opacity: 0; transform: translate3d(var(--drift), 116vh, 0) rotate(var(--spin)) scale(1.08); }
     }
     .screen-reader { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 
@@ -580,11 +602,14 @@
 
     @media (prefers-reduced-motion: reduce) {
       *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
+      /* Эффекты оставляем видимыми, но делаем их мягче и короче. */
+      .fx-layer .falling-confetti { animation-duration: 3.2s !important; }
+      .fx-layer .falling-symbol { animation-duration: 3.6s !important; }
     }
   </style>
 </head>
 <body class="theme-intro">
-  <canvas class="confetti-canvas" id="confettiCanvas" aria-hidden="true"></canvas>
+  <div class="fx-layer" id="fxLayer" aria-hidden="true"></div>
   <main class="app" id="app">
     <div class="topline"><span class="topline-dot"></span><span id="toplineText">подбираем для тебя открытку…</span></div>
     <section class="card" id="card" aria-live="polite" aria-busy="true">
@@ -694,7 +719,10 @@
       { id:"special-4", title:"Сюрприз внутри сюрприза", message:"Кажется, удача сегодня решила немного похулиганить и выбрала для тебя редкую открытку.\nНадеюсь, это начало чего-то хорошего.", reveal:"Пусть впереди будет побольше приятных совпадений. И пусть одно из них случится совсем скоро." }
     ];
 
-    const defaultState = { used: [], usedSpecial: [], lastTheme: "", lastSmiley: "", count: 0 };
+    const defaultState = {
+      used: [], usedSpecial: [], lastTheme: "", lastSmiley: "", count: 0,
+      firstSeenDate: "", dailyCard: null
+    };
     let state = loadState();
     let currentWish = null;
     let currentTheme = null;
@@ -706,27 +734,7 @@
     const ornaments = document.getElementById("ornaments");
     const toplineText = document.getElementById("toplineText");
     const bottomline = document.getElementById("bottomline");
-    const confettiCanvas = document.getElementById("confettiCanvas");
-    const confettiContext = confettiCanvas.getContext("2d", { alpha: true });
-    let confettiParticles = [];
-    let confettiFrame = 0;
-    let confettiWidth = window.innerWidth;
-    let confettiHeight = window.innerHeight;
-    let confettiDpr = 1;
-
-    function resizeConfettiCanvas() {
-      confettiWidth = window.innerWidth || document.documentElement.clientWidth;
-      confettiHeight = window.innerHeight || document.documentElement.clientHeight;
-      confettiDpr = Math.min(window.devicePixelRatio || 1, 2);
-      confettiCanvas.width = Math.round(confettiWidth * confettiDpr);
-      confettiCanvas.height = Math.round(confettiHeight * confettiDpr);
-      confettiCanvas.style.width = `${confettiWidth}px`;
-      confettiCanvas.style.height = `${confettiHeight}px`;
-      confettiContext.setTransform(confettiDpr, 0, 0, confettiDpr, 0, 0);
-    }
-    resizeConfettiCanvas();
-    window.addEventListener("resize", resizeConfettiCanvas, { passive: true });
-    window.addEventListener("orientationchange", () => setTimeout(resizeConfettiCanvas, 180), { passive: true });
+    const fxLayer = document.getElementById("fxLayer");
 
     function loadState() {
       try {
@@ -769,6 +777,65 @@
       state.used.push(wish.id);
       return { ...wish, special: false };
     }
+
+    // Дата берётся по местному времени телефона, а не по UTC.
+    function getLocalDateKey() {
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = String(now.getMonth() + 1).padStart(2, "0");
+      const day = String(now.getDate()).padStart(2, "0");
+      return `${year}-${month}-${day}`;
+    }
+    function calendarDayNumber(dateKey) {
+      const [year, month, day] = dateKey.split("-").map(Number);
+      return Math.floor(Date.UTC(year, month - 1, day) / 86400000);
+    }
+    function formatDateLabel(dateKey) {
+      const [year, month, day] = dateKey.split("-").map(Number);
+      return new Intl.DateTimeFormat("ru-RU", {
+        day: "numeric", month: "long", year: "numeric"
+      }).format(new Date(year, month - 1, day));
+    }
+    function restoreDailyWish(daily) {
+      if (!daily) return null;
+      if (daily.special) {
+        const found = specialWishes.find(wish => wish.id === daily.wishId);
+        return found ? { ...found, special: true, id: found.id } : null;
+      }
+      const match = /^wish-(\d+)$/.exec(daily.wishId || "");
+      if (!match) return null;
+      const index = Number(match[1]);
+      return wishes[index] ? { ...wishes[index], special: false, id: `wish-${index}` } : null;
+    }
+    // На одну местную календарную дату закрепляется одна открытка и одна тема.
+    // Повторное сканирование в тот же день показывает тот же сюрприз.
+    function getDailySelection() {
+      const today = getLocalDateKey();
+      if (!state.firstSeenDate || today < state.firstSeenDate) state.firstSeenDate = today;
+      const dayNumber = Math.max(1, calendarDayNumber(today) - calendarDayNumber(state.firstSeenDate) + 1);
+      const savedDaily = state.dailyCard;
+      if (savedDaily && savedDaily.date === today) {
+        const savedTheme = themes.find(theme => theme.id === savedDaily.themeId);
+        const savedWish = restoreDailyWish(savedDaily);
+        if (savedTheme && savedWish) {
+          state.count = dayNumber;
+          return { date: today, dayNumber, theme: savedTheme, wish: savedWish };
+        }
+      }
+
+      const theme = chooseTheme();
+      const wish = chooseWish();
+      state.dailyCard = {
+        date: today,
+        dayNumber,
+        themeId: theme.id,
+        wishId: wish.id,
+        special: Boolean(wish.special)
+      };
+      state.count = dayNumber;
+      saveState();
+      return { date: today, dayNumber, theme, wish };
+    }
     function escapeHtml(value) {
       return String(value).replace(/[&<>"']/g, ch => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
     }
@@ -802,9 +869,10 @@
       }, speed);
     }
     function startWheel() {
-      // Выбранная тема заранее известна скрипту, но пользователь видит её выбор на колесе.
-      // chooseTheme не допускает повторения двух одинаковых оформлений подряд.
-      const selectedTheme = chooseTheme();
+      // Тема и пожелание закреплены за сегодняшней датой.
+      // При повторном сканировании колесо снова покажет тот же результат дня.
+      const dailySelection = getDailySelection();
+      const selectedTheme = dailySelection.theme;
       const selectedIndex = themes.findIndex(theme => theme.id === selectedTheme.id);
       const wheelColors = [
         "#e98ab0", "#b98c57", "#7779bd", "#df687d", "#82a78d",
@@ -827,12 +895,12 @@
       card.classList.add("wheel-mode");
       card.setAttribute("aria-busy", "true");
       toplineText.textContent = "маленький сюрприз уже в пути";
-      bottomline.innerHTML = `<span>✦</span><span>колесо выбирает открытку</span><span>✦</span>`;
+      bottomline.innerHTML = `<span>✦</span><span>открытка дня № ${dailySelection.dayNumber}</span><span>✦</span>`;
       content.innerHTML = `
         <div class="wheel-screen">
           <div class="eyebrow">один маленький момент для тебя</div>
           <h1 class="wheel-title">Выбираем сюрприз…</h1>
-          <p class="wheel-caption">Посмотрим, какое маленькое послание сегодня тебе попадётся</p>
+          <p class="wheel-caption">На сегодня — одно маленькое послание. Следующая открытка появится завтра.</p>
           <div class="wheel-stage" aria-label="Трёхмерное колесо выбирает случайное оформление">
             <div class="wheel-aura" aria-hidden="true"></div>
             <div class="wheel-pointer" aria-hidden="true"></div>
@@ -897,10 +965,9 @@
 
     function showNewCard(themeFromWheel = null) {
       if (typingTimer) { clearInterval(typingTimer); typingTimer = null; }
-      currentWish = chooseWish();
-      currentTheme = themeFromWheel || chooseTheme();
-      state.count += 1;
-      saveState();
+      const dailySelection = getDailySelection();
+      currentWish = dailySelection.wish;
+      currentTheme = dailySelection.theme;
       isRevealed = false;
       setTheme(currentTheme);
       card.classList.remove("wheel-mode");
@@ -911,7 +978,7 @@
       void card.offsetWidth;
       card.style.animation = "card-arrive 900ms cubic-bezier(.2,.8,.2,1) both";
       toplineText.textContent = currentTheme.name.toLowerCase();
-      bottomline.innerHTML = `<span>✦</span><span>открытка № ${state.count}</span><span>✦</span>`;
+      bottomline.innerHTML = `<span>✦</span><span>открытка дня № ${dailySelection.dayNumber} · ${escapeHtml(formatDateLabel(dailySelection.date))}</span><span>✦</span>`;
 
       const greeting = SETTINGS.name ? `для ${escapeHtml(SETTINGS.name)}` : "маленькая открытка для тебя";
       content.innerHTML = `
@@ -948,124 +1015,78 @@
       revealEl.innerHTML = `${escapeHtml(currentWish.reveal)}<span class="signature">${escapeHtml(SETTINGS.signature)} ${escapeHtml(signatureSmiley)}</span>`;
       revealEl.classList.add("open");
       btn.remove();
-      document.getElementById("hintText").textContent = "Новая открытка появится при следующем касании NFC-метки";
+      document.getElementById("hintText").textContent = "Следующая открытка появится завтра — загляни снова ✨";
       burst(currentTheme, currentWish.special ? 64 : 42, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 });
       floatHearts(currentTheme, 9);
       document.getElementById("liveText").textContent = "Открыто дополнительное послание.";
     }
-    function drawConfettiParticle(ctx, particle) {
-      const s = particle.size;
-      ctx.save();
-      ctx.translate(particle.x, particle.y);
-      ctx.rotate(particle.rotation);
-      ctx.globalAlpha = Math.max(0, Math.min(1, particle.life / 28));
-      ctx.fillStyle = particle.color;
-
-      if (particle.shape === "heart") {
-        ctx.beginPath();
-        ctx.moveTo(0, s * .36);
-        ctx.bezierCurveTo(-s * .9, -s * .12, -s * .58, -s * .8, 0, -s * .28);
-        ctx.bezierCurveTo(s * .58, -s * .8, s * .9, -s * .12, 0, s * .36);
-        ctx.fill();
-      } else if (particle.shape === "star") {
-        ctx.beginPath();
-        for (let point = 0; point < 10; point++) {
-          const radius = point % 2 === 0 ? s : s * .43;
-          const angle = -Math.PI / 2 + point * Math.PI / 5;
-          const px = Math.cos(angle) * radius;
-          const py = Math.sin(angle) * radius;
-          if (point === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.closePath();
-        ctx.fill();
-      } else if (particle.shape === "circle") {
-        ctx.beginPath();
-        ctx.arc(0, 0, s * .48, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.fillRect(-s * .32, -s, s * .64, s * 2);
-      }
-      ctx.restore();
+    function addFallingParticle(className, options = {}) {
+      if (!fxLayer) return;
+      const el = document.createElement("span");
+      el.className = className;
+      el.style.setProperty("--x", `${Math.random() * 96 + 1}vw`);
+      el.style.setProperty("--drift", `${Math.round((Math.random() - .5) * 150)}px`);
+      el.style.setProperty("--spin", `${Math.round((Math.random() * 900 - 450))}deg`);
+      el.style.setProperty("--duration", `${options.duration || (4.1 + Math.random() * 1.8)}s`);
+      el.style.setProperty("--delay", `${options.delay || 0}s`);
+      el.style.setProperty("--color", options.color || pick(["#f0a3bf", "#e7c56e", "#b9a2e8", "#ffffff", "#f5c2d4"]));
+      el.style.setProperty("--w", `${5 + Math.random() * 6}px`);
+      el.style.setProperty("--h", `${9 + Math.random() * 10}px`);
+      el.style.setProperty("--size", `${19 + Math.random() * 15}px`);
+      if (options.shape) el.classList.add(options.shape);
+      if (options.text) el.textContent = options.text;
+      fxLayer.appendChild(el);
+      const totalLife = (parseFloat(el.style.getPropertyValue("--duration")) + parseFloat(el.style.getPropertyValue("--delay")) + .4) * 1000;
+      window.setTimeout(() => el.remove(), totalLife);
     }
 
-    function animateConfetti() {
-      confettiFrame = 0;
-      confettiContext.clearRect(0, 0, confettiWidth, confettiHeight);
-      for (let i = confettiParticles.length - 1; i >= 0; i--) {
-        const particle = confettiParticles[i];
-        particle.vy += particle.gravity;
-        particle.vx *= .994;
-        particle.x += particle.vx;
-        particle.y += particle.vy;
-        particle.rotation += particle.spin;
-        particle.life -= 1;
-        drawConfettiParticle(confettiContext, particle);
-        if (particle.life <= 0 || particle.y > confettiHeight + 45 || particle.x < -45 || particle.x > confettiWidth + 45) {
-          confettiParticles.splice(i, 1);
-        }
-      }
-      if (confettiParticles.length) confettiFrame = requestAnimationFrame(animateConfetti);
-      else confettiContext.clearRect(0, 0, confettiWidth, confettiHeight);
-    }
-
-    function burst(theme, amount, origin) {
+    function burst(theme, amount) {
       const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (!confettiContext) return;
-      const cardRect = card.getBoundingClientRect();
-      const x = origin ? origin.x : cardRect.left + cardRect.width / 2;
-      const y = origin ? origin.y : cardRect.top + cardRect.height * .57;
-      const accent = getComputedStyle(document.body).getPropertyValue("--accent").trim();
-      const palette = [accent, "#ffffff", "#f6b6c8", "#e8c879", "#f3a5bd", "#d9c2ff"];
-      const shapes = ["rect", "rect", "circle", "heart", "star"];
       const isMobile = window.innerWidth < 520;
-      const mobileFactor = isMobile ? .82 : 1;
-      // Даже при системной настройке «уменьшение движения» оставляем лёгкое конфетти.
-      const particleCount = reduceMotion
-        ? Math.min(16, Math.max(10, Math.round(amount * .28)))
-        : Math.max(18, Math.round(amount * mobileFactor));
-
-      for (let i = 0; i < particleCount; i++) {
-        const angle = Math.random() * Math.PI * 2;
-        const speed = (reduceMotion ? 1.35 : 2.2) + Math.random() * (reduceMotion ? 2.2 : (isMobile ? 4.8 : 6.2));
-        confettiParticles.push({
-          x: x + (Math.random() - .5) * 12,
-          y: y + (Math.random() - .5) * 10,
-          vx: Math.cos(angle) * speed,
-          vy: Math.sin(angle) * speed - 1.2,
-          gravity: reduceMotion ? .035 : .055 + Math.random() * .045,
-          rotation: Math.random() * Math.PI,
-          spin: (Math.random() - .5) * .22,
-          size: 4 + Math.random() * 7,
-          life: reduceMotion ? 38 + Math.round(Math.random() * 18) : 75 + Math.round(Math.random() * 45),
-          color: pick(palette),
-          shape: pick(shapes)
+      const count = reduceMotion
+        ? Math.max(16, Math.round(amount * .48))
+        : Math.max(24, Math.round(amount * (isMobile ? 1.05 : 1.2)));
+      const accent = getComputedStyle(document.body).getPropertyValue("--accent").trim();
+      const colors = [accent, "#ffffff", "#f6b6c8", "#e8c879", "#f3a5bd", "#d9c2ff"];
+      for (let i = 0; i < count; i++) {
+        const shapeRoll = Math.random();
+        const shape = shapeRoll < .24 ? "circle" : shapeRoll < .38 ? "ribbon" : "";
+        addFallingParticle(`falling-confetti${shape ? ` ${shape}` : ""}`, {
+          color: pick(colors),
+          delay: Math.random() * (reduceMotion ? .35 : .95),
+          duration: reduceMotion ? 3.2 + Math.random() * .5 : 4.2 + Math.random() * 2.0,
+          shape
         });
       }
-      if (!confettiFrame) confettiFrame = requestAnimationFrame(animateConfetti);
+      // Добавляем немного маленьких звёзд и сердечек прямо в общий дождь.
+      const symbols = reduceMotion ? 4 : (isMobile ? 8 : 11);
+      for (let i = 0; i < symbols; i++) {
+        addFallingParticle("falling-symbol", {
+          text: pick(["♡", "✦", "♥", "✧"]),
+          color: pick(colors),
+          delay: Math.random() * 1.15,
+          duration: reduceMotion ? 3.5 : 4.6 + Math.random() * 1.8
+        });
+      }
     }
 
     function floatHearts(theme, amount) {
       const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (reduceMotion) return;
-      for (let i = 0; i < amount; i++) {
-        setTimeout(() => {
-          const heart = document.createElement("span");
-          heart.className = "floating-heart";
-          heart.textContent = pick(["♡", "♥", "✧", "ღ"]);
-          heart.style.setProperty("--left", `${5 + Math.random() * 90}vw`);
-          heart.style.setProperty("--drift", `${Math.round((Math.random() - .5) * 90)}px`);
-          heart.style.setProperty("--heart-size", `${13 + Math.random() * 20}px`);
-          heart.style.setProperty("--heart-duration", `${5.5 + Math.random() * 3}s`);
-          heart.style.setProperty("--heart-color", pick([getComputedStyle(document.body).getPropertyValue("--accent").trim(), "#f3a5bd", "#e8c879"]));
-          document.body.appendChild(heart);
-          setTimeout(() => heart.remove(), 9000);
-        }, i * 170);
+      const count = reduceMotion ? Math.max(3, Math.round(amount * .5)) : amount;
+      const accent = getComputedStyle(document.body).getPropertyValue("--accent").trim();
+      const colors = [accent, "#f3a5bd", "#e8c879", "#d99ac0", "#b9a2e8"];
+      for (let i = 0; i < count; i++) {
+        addFallingParticle("falling-symbol", {
+          text: pick(["♡", "♥", "💕", "ღ", "💗"]),
+          color: pick(colors),
+          delay: i * (reduceMotion ? .12 : .2) + Math.random() * .18,
+          duration: reduceMotion ? 3.6 : 5.0 + Math.random() * 2.0
+        });
       }
     }
 
-    // Одно касание NFC открывает общий URL, а при каждой загрузке страницы
-    // колесо автоматически выбирает новое оформление и запускает открытку.
+    // Одно касание NFC открывает общий URL. На каждую календарную дату
+    // закрепляется одна открытка; до следующего дня повторно показывается она же.
     startWheel();
   </script>
 </body>
