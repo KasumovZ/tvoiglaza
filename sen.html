@@ -449,21 +449,41 @@
         showStatus('Отправляем уведомление…');
 
         try {
-          const response = await fetch(WORKER_URL, {
-            method: 'POST',
-            mode: 'cors',
-            credentials: 'omit'
-          });
+          let response;
+          try {
+            response = await fetch(WORKER_URL, {
+              method: 'POST',
+              mode: 'cors',
+              credentials: 'omit'
+            });
+          } catch (networkError) {
+            console.error('Ошибка сети/CORS при обращении к Worker:', networkError);
+            throw new Error('Не удалось связаться с Cloudflare. Проверь URL Worker и ALLOWED_ORIGIN. Подробности: F12 → Console.');
+          }
 
-          const result = await response.json();
-          if (!response.ok || !result.ok) {
-            throw new Error(result.error || 'Notification request failed');
+          const responseText = await response.text();
+          let result = null;
+          try {
+            result = responseText ? JSON.parse(responseText) : null;
+          } catch (_) {
+            // Worker мог вернуть обычный текст, например Not found или Forbidden.
+          }
+
+          if (!response.ok) {
+            const detail = (result && result.error) || responseText || response.statusText;
+            console.error('Worker вернул HTTP', response.status, detail);
+            throw new Error(`Cloudflare Worker: HTTP ${response.status}. ${String(detail).slice(0, 100)}`);
+          }
+
+          if (!result || result.ok !== true) {
+            console.error('Неожиданный ответ Worker:', responseText);
+            throw new Error('Worker ответил, но не подтвердил отправку. Проверь журналы Cloudflare.');
           }
 
           showStatus('Уведомление отправлено ✨');
         } catch (error) {
           console.error('Не удалось отправить уведомление:', error);
-          showStatus('Не получилось отправить. Попробуй ещё раз.');
+          showStatus(error.message || 'Не получилось отправить. Попробуй ещё раз.');
         } finally {
           button.disabled = false;
           button.textContent = '🙂';
