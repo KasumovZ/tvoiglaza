@@ -439,12 +439,19 @@
             throw new Error('Worker не подтвердил отправку уведомления.');
           }
 
-          // Уведомление отправлено: меняем смайлик на зелёную галочку.
+          // Кратковременно показываем зелёную галочку, затем возвращаем смайлик.
           button.textContent = '✓';
           button.classList.add('is-sent');
           button.setAttribute('aria-label', 'Уведомление отправлено');
           button.setAttribute('title', 'Уведомление отправлено');
-          // Оставляем кнопку отключённой, чтобы случайно не отправить повторно.
+
+          window.setTimeout(() => {
+            button.textContent = '🙂';
+            button.classList.remove('is-sent');
+            button.setAttribute('aria-label', 'Отправить уведомление');
+            button.removeAttribute('title');
+            button.disabled = false;
+          }, 1000);
         } catch (error) {
           console.error('Не удалось отправить уведомление:', error);
           // При ошибке возвращаем смайлик. Дополнительный текст на странице не показываем.
