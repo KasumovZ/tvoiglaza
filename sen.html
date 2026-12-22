@@ -154,6 +154,72 @@
     }
     .tiny-dot.one { top: 8%; left: -18px; }
     .tiny-dot.two { right: -13px; bottom: 17%; width: 5px; height: 5px; animation-delay: -3s; }
+
+    /* Круглая кнопка уведомления в Telegram */
+    .telegram-notify-button {
+      position: fixed;
+      z-index: 50;
+      right: max(20px, env(safe-area-inset-right));
+      bottom: max(20px, env(safe-area-inset-bottom));
+      width: 58px;
+      height: 58px;
+      display: grid;
+      place-items: center;
+      padding: 0;
+      border: 1px solid var(--line);
+      border-radius: 50%;
+      color: var(--ink);
+      background: linear-gradient(145deg, var(--cupcake-start), var(--cupcake-end));
+      box-shadow: 0 8px 24px rgba(90, 75, 58, .16);
+      font: inherit;
+      font-size: 27px;
+      line-height: 1;
+      cursor: pointer;
+      -webkit-tap-highlight-color: transparent;
+      transition: transform .18s ease, box-shadow .18s ease, opacity .18s ease;
+    }
+    .telegram-notify-button:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 11px 28px rgba(90, 75, 58, .20);
+    }
+    .telegram-notify-button:active { transform: scale(.94); }
+    .telegram-notify-button:focus-visible {
+      outline: 3px solid var(--accent);
+      outline-offset: 4px;
+    }
+    .telegram-notify-button:disabled {
+      cursor: wait;
+      opacity: .7;
+    }
+    .telegram-notify-status {
+      position: fixed;
+      z-index: 49;
+      right: max(20px, env(safe-area-inset-right));
+      bottom: calc(max(20px, env(safe-area-inset-bottom)) + 70px);
+      max-width: min(280px, calc(100vw - 40px));
+      padding: 10px 14px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      color: var(--ink);
+      background: var(--paper);
+      box-shadow: 0 8px 24px rgba(90, 75, 58, .12);
+      font-size: 13px;
+      line-height: 1.4;
+      text-align: center;
+      opacity: 0;
+      visibility: hidden;
+      transform: translateY(6px);
+      transition: opacity .2s ease, transform .2s ease, visibility .2s ease;
+      pointer-events: none;
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+    .telegram-notify-status.is-visible {
+      opacity: 1;
+      visibility: visible;
+      transform: translateY(0);
+    }
+
     @keyframes drift { 0%, 100% { transform: translateY(0); opacity: .35; } 50% { transform: translateY(-12px); opacity: .75; } }
 
     @media (max-width: 360px) {
@@ -182,6 +248,15 @@
       <p class="footer">Пусть день будет чуточку приятнее</p>
     </section>
   </main>
+
+  <div class="telegram-notify-status" id="telegramNotifyStatus" role="status" aria-live="polite"></div>
+  <button
+    class="telegram-notify-button"
+    id="telegramNotifyButton"
+    type="button"
+    aria-label="Отправить уведомление"
+    title="Отправить уведомление"
+  >🙂</button>
 
   <script>
     (() => {
@@ -338,6 +413,62 @@
 
       // При каждом новом открытии страницы (в том числе после касания NFC) автоматически показывается новое пожелание.
       showWish(false);
+    })();
+  </script>
+
+  <script>
+    (() => {
+      'use strict';
+
+      // ЗАМЕНИ адрес ниже на URL своего Cloudflare Worker, добавив в конце /notify.
+      const WORKER_URL = 'https://tvoyclick.kasumovziaudin11.workers.dev/notify';
+
+      const button = document.getElementById('telegramNotifyButton');
+      const status = document.getElementById('telegramNotifyStatus');
+      let statusTimer;
+
+      function showStatus(message) {
+        status.textContent = message;
+        status.classList.add('is-visible');
+        window.clearTimeout(statusTimer);
+        statusTimer = window.setTimeout(() => {
+          status.classList.remove('is-visible');
+        }, 3200);
+      }
+
+      button.addEventListener('click', async () => {
+        if (button.disabled) return;
+
+        if (WORKER_URL.includes('YOUR-WORKER-NAME')) {
+          showStatus('Укажи адрес Cloudflare Worker в script.js.');
+          return;
+        }
+
+        button.disabled = true;
+        button.textContent = '…';
+        showStatus('Отправляем уведомление…');
+
+        try {
+          const response = await fetch(WORKER_URL, {
+            method: 'POST',
+            mode: 'cors',
+            credentials: 'omit'
+          });
+
+          const result = await response.json();
+          if (!response.ok || !result.ok) {
+            throw new Error(result.error || 'Notification request failed');
+          }
+
+          showStatus('Уведомление отправлено ✨');
+        } catch (error) {
+          console.error('Не удалось отправить уведомление:', error);
+          showStatus('Не получилось отправить. Попробуй ещё раз.');
+        } finally {
+          button.disabled = false;
+          button.textContent = '🙂';
+        }
+      });
     })();
   </script>
 </body>
