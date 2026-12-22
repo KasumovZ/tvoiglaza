@@ -191,33 +191,18 @@
       cursor: wait;
       opacity: .7;
     }
-    .telegram-notify-status {
-      position: fixed;
-      z-index: 49;
-      right: max(20px, env(safe-area-inset-right));
-      bottom: calc(max(20px, env(safe-area-inset-bottom)) + 70px);
-      max-width: min(280px, calc(100vw - 40px));
-      padding: 10px 14px;
-      border: 1px solid var(--line);
-      border-radius: 14px;
-      color: var(--ink);
-      background: var(--paper);
-      box-shadow: 0 8px 24px rgba(90, 75, 58, .12);
-      font-size: 13px;
-      line-height: 1.4;
-      text-align: center;
-      opacity: 0;
-      visibility: hidden;
-      transform: translateY(6px);
-      transition: opacity .2s ease, transform .2s ease, visibility .2s ease;
-      pointer-events: none;
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-    }
-    .telegram-notify-status.is-visible {
+    .telegram-notify-button.is-sent {
+      color: #238653;
+      background: #e4f5e9;
+      border-color: #b7dfc3;
+      box-shadow: 0 8px 24px rgba(35, 134, 83, .14);
+      cursor: default;
       opacity: 1;
-      visibility: visible;
-      transform: translateY(0);
+    }
+    .telegram-notify-button.is-sent:hover,
+    .telegram-notify-button.is-sent:active {
+      transform: none;
+      box-shadow: 0 8px 24px rgba(35, 134, 83, .14);
     }
 
     @keyframes drift { 0%, 100% { transform: translateY(0); opacity: .35; } 50% { transform: translateY(-12px); opacity: .75; } }
@@ -249,7 +234,6 @@
     </section>
   </main>
 
-  <div class="telegram-notify-status" id="telegramNotifyStatus" role="status" aria-live="polite"></div>
   <button
     class="telegram-notify-button"
     id="telegramNotifyButton"
@@ -424,69 +408,48 @@
       const WORKER_URL = 'https://tvoyclick.kasumovziaudin11.workers.dev/notify';
 
       const button = document.getElementById('telegramNotifyButton');
-      const status = document.getElementById('telegramNotifyStatus');
-      let statusTimer;
-
-      function showStatus(message) {
-        status.textContent = message;
-        status.classList.add('is-visible');
-        window.clearTimeout(statusTimer);
-        statusTimer = window.setTimeout(() => {
-          status.classList.remove('is-visible');
-        }, 3200);
-      }
 
       button.addEventListener('click', async () => {
-        if (button.disabled) return;
-
-        if (WORKER_URL.includes('YOUR-WORKER-NAME')) {
-          showStatus('Укажи адрес Cloudflare Worker в script.js.');
-          return;
-        }
+        if (button.disabled || button.classList.contains('is-sent')) return;
 
         button.disabled = true;
         button.textContent = '…';
-        showStatus('Отправляем уведомление…');
 
         try {
-          let response;
-          try {
-            response = await fetch(WORKER_URL, {
-              method: 'POST',
-              mode: 'cors',
-              credentials: 'omit'
-            });
-          } catch (networkError) {
-            console.error('Ошибка сети/CORS при обращении к Worker:', networkError);
-            throw new Error('Не удалось связаться с Cloudflare. Проверь URL Worker и ALLOWED_ORIGIN. Подробности: F12 → Console.');
-          }
+          const response = await fetch(WORKER_URL, {
+            method: 'POST',
+            mode: 'cors',
+            credentials: 'omit'
+          });
 
           const responseText = await response.text();
           let result = null;
           try {
             result = responseText ? JSON.parse(responseText) : null;
           } catch (_) {
-            // Worker мог вернуть обычный текст, например Not found или Forbidden.
+            // Сохраняем исходный текст ответа для диагностики в консоли.
           }
 
           if (!response.ok) {
             const detail = (result && result.error) || responseText || response.statusText;
-            console.error('Worker вернул HTTP', response.status, detail);
-            throw new Error(`Cloudflare Worker: HTTP ${response.status}. ${String(detail).slice(0, 100)}`);
+            throw new Error(`Cloudflare Worker: HTTP ${response.status}. ${String(detail).slice(0, 150)}`);
           }
 
           if (!result || result.ok !== true) {
-            console.error('Неожиданный ответ Worker:', responseText);
-            throw new Error('Worker ответил, но не подтвердил отправку. Проверь журналы Cloudflare.');
+            throw new Error('Worker не подтвердил отправку уведомления.');
           }
 
-          showStatus('Уведомление отправлено ✨');
+          // Уведомление отправлено: меняем смайлик на зелёную галочку.
+          button.textContent = '✓';
+          button.classList.add('is-sent');
+          button.setAttribute('aria-label', 'Уведомление отправлено');
+          button.setAttribute('title', 'Уведомление отправлено');
+          // Оставляем кнопку отключённой, чтобы случайно не отправить повторно.
         } catch (error) {
           console.error('Не удалось отправить уведомление:', error);
-          showStatus(error.message || 'Не получилось отправить. Попробуй ещё раз.');
-        } finally {
-          button.disabled = false;
+          // При ошибке возвращаем смайлик. Дополнительный текст на странице не показываем.
           button.textContent = '🙂';
+          button.disabled = false;
         }
       });
     })();
